@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BallPulse 即時比分｜足球・籃球賽況與 AI 戰報 (HKT)</title>
+  <!-- 載入 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 載入 Inter 與 Noto Sans TC 字體 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+            mono: ['Inter', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans TC', sans-serif;
+      background-color: #f4f6f9;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* 進球或得分時的高亮閃爍動畫 */
+    @keyframes scoreFlash {
+      0% {
+        background-color: #fef08a;
+        transform: scale(1.18);
+        color: #b45309;
+      }
+      60% {
+        background-color: #fde047;
+        transform: scale(1.08);
+      }
+      100% {
+        background-color: transparent;
+        transform: scale(1);
+      }
+    }
+
+    .score-updated {
+      animation: scoreFlash 1.6s cubic-bezier(0.22, 1, 0.36, 1);
+      border-radius: 0.375rem;
+    }
+
+    /* 自訂捲軸隱藏（行動端水平分頁滑動用） */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 頂部導覽列 -->
+  <header class="sticky top-0 z-30 bg-slate-900 text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-wrap items-center justify-between py-3 gap-3">
+        <!-- 品牌 Logo 與副標 -->
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-inner">
+            <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M12 3a9 9 0 0 0 0 18M3 12h18"></path>
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-extrabold text-lg tracking-tight">BallPulse</span>
+              <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">HKT 賽況中心</span>
+            </div>
+            <p class="text-xs text-slate-400 hidden sm:block">即時足球・籃球比分與 AI 30 秒戰報</p>
+          </div>
+        </div>
+
+        <!-- 右側：HKT 即時時鐘 + 模擬即時更新控制 -->
+        <div class="flex items-center gap-2 sm:gap-3">
+          <!-- 香港時間時鐘 -->
+          <div class="flex items-center gap-1.5 bg-slate-800/90 border border-slate-700 px-3 py-1.5 rounded-xl text-xs sm:text-sm">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span class="text-slate-400 hidden md:inline">香港時間</span>
+            <span id="hktClock" class="font-mono font-semibold text-slate-100 tabular-nums">--:--:--</span>
+            <span class="text-[11px] text-slate-400">HKT</span>
+          </div>
+
+          <!-- 模擬即時更新開關 -->
+          <button id="toggleSimBtn" type="button" onclick="toggleSimulation()"
+            class="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-sm cursor-pointer">
+            <span id="simDot" class="w-2 h-2 rounded-full bg-white animate-ping"></span>
+            <span id="simText">模擬更新：開</span>
+          </button>
+
+          <!-- 手動刷新按鈕 -->
+          <button type="button" onclick="manualRefresh()" title="立即模擬刷新賽況"
+            class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition cursor-pointer">
+            <svg id="refreshIcon" class="w-4 h-4 transition-transform duration-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 運動項目切換分頁列 -->
+      <div class="flex items-center justify-between border-t border-slate-800 pt-2 pb-2.5 gap-3 overflow-x-auto no-scrollbar">
+        <div class="flex items-center gap-1.5" id="sportTabs">
+          <button data-sport="all" onclick="setSportFilter('all')"
+            class="sport-tab px-3.5 py-1.5 rounded-xl text-sm font-semibold bg-white text-slate-900 shadow-sm transition cursor-pointer whitespace-nowrap">
+            全部賽事 <span id="count-all" class="ml-1 text-xs px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700">0</span>
+          </button>
+          <button data-sport="football" onclick="setSportFilter('football')"
+            class="sport-tab px-3.5 py-1.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-slate-800 transition cursor-pointer whitespace-nowrap">
+            ⚽ 足球 <span id="count-football" class="ml-1 text-xs px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300">0</span>
+          </button>
+          <button data-sport="basketball" onclick="setSportFilter('basketball')"
+            class="sport-tab px-3.5 py-1.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-slate-800 transition cursor-pointer whitespace-nowrap">
+            🏀 籃球 <span id="count-basketball" class="ml-1 text-xs px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300">0</span>
+          </button>
+        </div>
+
+        <!-- 搜尋框（桌面版顯示在右側） -->
+        <div class="relative w-48 sm:w-64 shrink-0">
+          <input id="searchInput" type="text" oninput="renderMatches()" placeholder="搜尋球隊、聯賽或轉播台..."
+            class="w-full bg-slate-800/90 text-sm text-white placeholder-slate-400 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 focus:outline-none focus:border-emerald-400" />
+          <svg class="w-4 h-4 text-slate-400 absolute left-2.5 top-2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="M21 21l-4.35-4.35"></path>
+          </svg>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 頂部橫幅廣告預留位 (Leaderboard Ad Slot 728x90 / Mobile 320x50) -->
+  <div class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4">
+    <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-2.5 sm:p-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left shadow-2xs">
+      <div class="flex items-center gap-2.5">
+        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200">廣告版位 AD 728×90</span>
+        <p class="text-xs sm:text-sm text-slate-600">
+          <span class="font-semibold text-slate-800">【商業化預留區】</span> 適合放置運動串流優惠、正版球衣商城或 Google AdSense 橫幅廣告
+        </p>
+      </div>
+      <span class="text-xs font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 shrink-0">高曝光首屏位置</span>
+    </div>
+  </div>
+
+  <!-- 主內容區塊 -->
+  <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-5 flex-1">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- 左側／中間：賽事篩選列與比分卡片列表 (8 欄) -->
+      <section class="lg:col-span-8 space-y-4">
+        <!-- 狀態篩選膠囊 + 關注賽事統計 -->
+        <div class="bg-white rounded-2xl p-3 shadow-2xs border border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 flex-wrap" id="statusFilters">
+            <button data-status="all" onclick="setStatusFilter('all')"
+              class="status-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-slate-900 text-white transition cursor-pointer">
+              全部狀態
+            </button>
+            <button data-status="live" onclick="setStatusFilter('live')"
+              class="status-btn flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
+              <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
+              進行中 LIVE
+            </button>
+            <button data-status="upcoming" onclick="setStatusFilter('upcoming')"
+              class="status-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
+              未開賽
+            </button>
+            <button data-status="finished" onclick="setStatusFilter('finished')"
+              class="status-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
+              已完場
+            </button>
+            <button data-status="pinned" onclick="setStatusFilter('pinned')"
+              class="status-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
+              ⭐ 已收藏 (<span id="pinnedCount">0</span>)
+            </button>
+          </div>
+
+          <div class="text-xs text-slate-500 flex items-center gap-1">
+            <span>點擊任一賽事展開</span>
+            <span class="font-semibold text-emerald-600">AI 戰況速覽</span>
+          </div>
+        </div>
+
+        <!-- 賽事卡片容器 -->
+        <div id="matchListContainer" class="space-y-3">
+          <!-- 由 JavaScript 動態渲染 -->
+        </div>
+      </section>
+
+      <!-- 右側側邊欄：AI 焦點摘要 + 訂閱早報 + 廣告版位 (4 欄) -->
+      <aside class="lg:col-span-4 space-y-5 lg:sticky lg:top-28">
+
+        <!-- 1. 今晚熬夜看球指南（解決本地球迷痛點） -->
+        <div class="bg-white rounded-2xl p-4 sm:p-5 shadow-2xs border border-slate-200/80">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2">
+              <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center font-bold text-sm">📺</span>
+              <h2 class="font-bold text-slate-900 text-base">今晚香港睇波懶人包</h2>
+            </div>
+            <span class="text-xs font-medium text-slate-400">HKT 轉播提示</span>
+          </div>
+          <ul class="space-y-2.5 text-xs sm:text-sm text-slate-600">
+            <li class="flex items-start justify-between gap-2 pb-2 border-b border-slate-100">
+              <div>
+                <span class="font-semibold text-slate-800 block">英超焦點大戰</span>
+                <span class="text-xs text-slate-500">阿仙奴 vs 利物浦（進行中）</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-medium text-xs shrink-0">Now TV 621台</span>
+            </li>
+            <li class="flex items-start justify-between gap-2 pb-2 border-b border-slate-100">
+              <div>
+                <span class="font-semibold text-slate-800 block">港超聯本地焦點</span>
+                <span class="text-xs text-slate-500">傑志 vs 理文（進行中）</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-medium text-xs shrink-0">免費電視 77台</span>
+            </li>
+            <li class="flex items-start justify-between gap-2">
+              <div>
+                <span class="font-semibold text-slate-800 block">NBA 常規賽西岸榜首戰</span>
+                <span class="text-xs text-slate-500">湖人 vs 勇士（進行中）</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-md bg-orange-50 text-orange-700 font-medium text-xs shrink-0">League Pass</span>
+            </li>
+          </ul>
+        </div>
+
+        <!-- 2. 每日賽程早報訂閱卡片（低成本留存與私域導流示範） -->
+        <div class="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white rounded-2xl p-5 shadow-sm border border-slate-700">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold mb-2.5">
+            <span>⚡ 免費每日 08:00 HKT 推送</span>
+          </div>
+          <h3 class="font-bold text-lg leading-snug mb-1.5">AI 體壇早報 & 焦點賽程表</h3>
+          <p class="text-xs text-slate-300 leading-relaxed mb-4">
+            不用熬夜刷新聞！每天早上自動整理昨夜英超、歐冠、NBA 戰果與 AI 關鍵數據摘要，直接發送到你的電郵或頻道。
+          </p>
+          <form onsubmit="handleSubscribe(event)" class="space-y-2.5">
+            <input id="subEmail" type="email" required placeholder="輸入你的 Email 地址..."
+              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/90 border border-slate-600 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400" />
+            <button type="submit"
+              class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition cursor-pointer shadow-sm">
+              免費訂閱每日早報
+            </button>
+          </form>
+          <p id="subFeedback" class="text-xs text-emerald-300 mt-2 hidden"></p>
+        </div>
+
+        <!-- 3. 側邊欄矩形廣告預留位 (Medium Rectangle 300x250) -->
+        <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-4 flex flex-col items-center justify-center text-center min-h-[230px] shadow-2xs">
+          <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200 mb-2">
+            廣告版位 AD 300×250
+          </span>
+          <div class="w-11 h-11 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center font-bold mb-2">
+            💰
+          </div>
+          <p class="font-bold text-slate-800 text-sm mb-1">側邊欄黃金矩形廣告位</p>
+          <p class="text-xs text-slate-500 max-w-[230px] leading-relaxed">
+            可串接 Google AdSense 自動廣告，或作為運動品牌／正版周邊聯盟行銷合作版位。
+          </p>
+        </div>
+
+      </aside>
+    </div>
+  </main>
+
+  <!-- 賽事詳情與 AI 戰況速覽抽屜 / Modal -->
+  <div id="detailModal" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4" onclick="closeModalOnBackdrop(event)">
+    <div class="bg-white w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+      <!-- Modal 頂部列 -->
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span id="modalLeague" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">聯賽</span>
+          <span id="modalStatusBadge" class="text-xs font-semibold text-rose-400">進行中</span>
+        </div>
+        <button type="button" onclick="closeDetailModal()" class="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Modal 可捲動內容 -->
+      <div id="modalBody" class="p-5 overflow-y-auto space-y-5">
+        <!-- 動態填入比賽比分、AI 戰況速覽、對比數據與關鍵事件 -->
+      </div>
+    </div>
+  </div>
+
+  <!-- 輕量級進球／得分即時通知 Toast 容器 -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- 頁尾 -->
+  <footer class="bg-white border-t border-slate-200 mt-10 py-6 text-center text-xs text-slate-500">
+    <div class="max-w-7xl mx-auto px-4 space-y-1">
+      <p class="font-semibold text-slate-700">BallPulse 即時比分原型（純體育數據與賽況資訊展示）</p>
+      <p>所有時間均為香港時間 (HKT / UTC+8) ・ 頁面數據為模擬即時演示，實際上線可透過後端快取串接官方或合法體育數據 API。</p>
+    </div>
+  </footer>
+
+  <script>
+    // ==========================================
+    // 1. 模擬賽事資料庫（涵蓋英超、歐冠、西甲、港超、NBA、CBA）
+    // ==========================================
+    const matchesData = [
+      {
+        id: 'fb-1',
+        sport: 'football',
+        league: '英格蘭超級聯賽',
+        leagueShort: '英超',
+        status: 'live',
+        minute: 68,
+        kickoffHKT: '00:30',
+        broadcaster: 'Now TV 621台',
+        home: { name: '阿仙奴', code: 'ARS', color: '#ef4444', score: 2 },
+        away: { name: '利物浦', code: 'LIV', color: '#b91c1c', score: 1 },
+        pinned: true,
+        lastUpdated: false,
+        aiSummary: '下半場節奏極快，阿仙奴透過右路肋部配合反超比分；利物浦換入速度型翼鋒加強反擊，最後 20 分鐘預計仍有高強度對攻。',
+        stats: [
+          { label: '控球率', home: '54%', away: '46%', homePct: 54 },
+          { label: '射門次數', home: '13', away: '10', homePct: 56 },
+          { label: '射正次數', home: '6', away: '4', homePct: 60 }
+        ],
+        events: [
+          { time: "14'", team: 'home', text: '布卡約·薩卡 禁區內推射破門 (1-0)' },
+          { time: "39'", team: 'away', text: '穆罕默德·沙拿 快速反擊單刀追平 (1-1)' },
+          { time: "62'", team: 'home', text: '馬丁·奧迪加特 遠射折射入網 (2-1)' }
+        ]
+      },
+      {
+        id: 'bk-1',
+        sport: 'basketball',
+        league: 'NBA 美國職籃',
+        leagueShort: 'NBA',
+        status: 'live',
+        quarter: 'Q3',
+        clock: '04:18',
+        kickoffHKT: '00:00',
+        broadcaster: 'NBA League Pass / ViuTV',
+        home: { name: '洛杉磯湖人', code: 'LAL', color: '#7e22ce', score: 86 },
+        away: { name: '金州勇士', code: 'GSW', color: '#2563eb', score: 89 },
+        pinned: true,
+        lastUpdated: false,
+        aiSummary: '雙方第三節外線火力全開，勇士單節命中 5 記三分球反超 3 分；湖人禁區得分佔優，但需減少無謂失誤以控制節奏。',
+        stats: [
+          { label: '投籃命中率', home: '49%', away: '51%', homePct: 49 },
+          { label: '三分球命中', home: '9/24', away: '14/31', homePct: 39 },
+          { label: '籃板總數', home: '34', away: '29', homePct: 54 }
+        ],
+        events: [
+          { time: 'Q1 02:15', team: 'home', text: '安東尼·戴維斯 連得 6 分建立領先' },
+          { time: 'Q2 00:42', team: 'away', text: '史提芬·居里 壓哨超遠三分命中' },
+          { time: 'Q3 05:10', team: 'away', text: '勇士打出 11-2 攻勢反超比分' }
+        ]
+      },
+      {
+        id: 'fb-2',
+        sport: 'football',
+        league: '香港超級聯賽',
+        leagueShort: '港超聯',
+        status: 'live',
+        minute: 54,
+        kickoffHKT: '23:45',
+        broadcaster: '免費電視 77台 / YouTube',
+        home: { name: '傑志', code: 'KIT', color: '#1d4ed8', score: 1 },
+        away: { name: '理文', code: 'LEE', color: '#eab308', score: 1 },
+        pinned: false,
+        lastUpdated: false,
+        aiSummary: '旺角大球場氣氛熾熱，兩隊中場爭奪激烈。理文上半場靠定位球先開紀錄，傑志換邊後加強邊路傳中迅速扳平。',
+        stats: [
+          { label: '控球率', home: '57%', away: '43%', homePct: 57 },
+          { label: '射門次數', home: '9', away: '7', homePct: 56 },
+          { label: '角球次數', home: '6', away: '3', homePct: 67 }
+        ],
+        events: [
+          { time: "27'", team: 'away', text: '理文 角球混戰頭槌破網 (0-1)' },
+          { time: "51'", team: 'home', text: '傑志 邊路傳中門前撞射追平 (1-1)' }
+        ]
+      },
+      {
+        id: 'bk-2',
+        sport: 'basketball',
+        league: 'CBA 中國男子籃球職業聯賽',
+        leagueShort: 'CBA',
+        status: 'live',
+        quarter: 'Q4',
+        clock: '02:45',
+        kickoffHKT: '23:30',
+        broadcaster: '港台電視 32 / 央視頻',
+        home: { name: '廣東宏遠', code: 'GDT', color: '#ea580c', score: 102 },
+        away: { name: '遼寧本鋼', code: 'LNF', color: '#0f766e', score: 99 },
+        pinned: false,
+        lastUpdated: false,
+        aiSummary: '比賽進入最後 3 分鐘白熱化階段，廣東憑藉快攻轉換維持 3 分微弱優勢，遼寧正採取全場緊逼尋找追平機會。',
+        stats: [
+          { label: '投籃命中率', home: '47%', away: '46%', homePct: 51 },
+          { label: '助攻次數', home: '24', away: '21', homePct: 53 },
+          { label: '罰球命中率', home: '82%', away: '78%', homePct: 51 }
+        ],
+        events: [
+          { time: 'Q3 03:20', team: 'away', text: '遼寧外援連續突破得手縮小分差' },
+          { time: 'Q4 04:05', team: 'home', text: '廣東底角三分命中穩住軍心' }
+        ]
+      },
+      {
+        id: 'fb-3',
+        sport: 'football',
+        league: '歐洲聯賽冠軍盃',
+        leagueShort: '歐冠',
+        status: 'upcoming',
+        kickoffHKT: '04:00',
+        broadcaster: 'Now TV 643台',
+        home: { name: '皇家馬德里', code: 'RMA', color: '#475569', score: '-' },
+        away: { name: '拜仁慕尼黑', code: 'BAY', color: '#dc2626', score: '-' },
+        pinned: true,
+        lastUpdated: false,
+        aiSummary: '【賽前前瞻】兩支歐冠傳統豪門正面交鋒。皇馬主場反擊效率極高，拜仁則擅長高位壓迫，首 20 分鐘的中場控制權將成勝負關鍵。',
+        stats: [
+          { label: '近5場勝率', home: '80%', away: '80%', homePct: 50 },
+          { label: '場均進球', home: '2.4', away: '2.6', homePct: 48 }
+        ],
+        events: [
+          { time: '04:00 HKT', team: 'home', text: '預計凌晨 04:00 正式開賽（建議提前 10 分鐘留意正選名單）' }
+        ]
+      },
+      {
+        id: 'fb-4',
+        sport: 'football',
+        league: '西班牙甲組足球聯賽',
+        leagueShort: '西甲',
+        status: 'finished',
+        kickoffHKT: '21:00',
+        broadcaster: 'Now TV 632台',
+        home: { name: '巴塞隆拿', code: 'BAR', color: '#1e3a8a', score: 3 },
+        away: { name: '馬德里體育會', code: 'ATM', color: '#be123c', score: 1 },
+        pinned: false,
+        lastUpdated: false,
+        aiSummary: '【全場戰報】巴塞隆拿全場掌控超過六成控球權，上半場便建立兩球優勢，下半場穩健控場全取三分。',
+        stats: [
+          { label: '控球率', home: '64%', away: '36%', homePct: 64 },
+          { label: '射門次數', home: '16', away: '8', homePct: 67 },
+          { label: '射正次數', home: '8', away: '3', homePct: 73 }
+        ],
+        events: [
+          { time: "18'", team: 'home', text: '拉明·耶馬爾 內切兜射破網 (1-0)' },
+          { time: "44'", team: 'home', text: '羅拔·利雲度夫斯基 門前補射建功 (2-0)' },
+          { time: "71'", team: 'away', text: '安東尼·基沙文 罰球直接破門 (2-1)' },
+          { time: "85'", team: 'home', text: '柏迪 禁區弧頂冷靜推射鎖定勝局 (3-1)' }
+        ]
+      },
+      {
+        id: 'bk-3',
+        sport: 'basketball',
+        league: 'NBA 美國職籃',
+        leagueShort: 'NBA',
+        status: 'upcoming',
+        kickoffHKT: '08:30',
+        broadcaster: 'NBA League Pass',
+        home: { name: '波士頓塞爾特人', code: 'BOS', color: '#15803d', score: '-' },
+        away: { name: '丹佛金塊', code: 'DEN', color: '#1d4ed8', score: '-' },
+        pinned: false,
+        lastUpdated: false,
+        aiSummary: '【賽前前瞻】總冠軍級別對決！塞爾特人外線五人拉開空間能力極強，金塊則倚重內線策應核心，雙方防守效率均位列聯盟前五。',
+        stats: [
+          { label: '場均得分', home: '119.5', away: '116.8', homePct: 51 },
+          { label: '場均失分', home: '108.2', away: '110.4', homePct: 50 }
+        ],
+        events: [
+          { time: '08:30 HKT', team: 'home', text: '明早 08:30 開賽，適合早上通勤時段觀看重播或即時文字直播' }
+        ]
+      }
+    ];
+
+    // ==========================================
+    // 2. 狀態管理與篩選邏輯
+    // ==========================================
+    let currentSport = 'all';
+    let currentStatus = 'all';
+    let simulationEnabled = true;
+    let simInterval = null;
+    let activeModalMatchId = null;
+
+    // 更新香港時間 (HKT / Asia/Hong_Kong)
+    function updateHKTClock() {
+      const now = new Date();
+      const formatter = new Intl.DateTimeFormat('zh-HK', {
+        timeZone: 'Asia/Hong_Kong',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      });
+      document.getElementById('hktClock').textContent = formatter.format(now);
+    }
+
+    // 切換運動類型 (all / football / basketball)
+    function setSportFilter(sport) {
+      currentSport = sport;
+      document.querySelectorAll('.sport-tab').forEach(btn => {
+        const isSelected = btn.dataset.sport === sport;
+        if (isSelected) {
+          btn.className = 'sport-tab px-3.5 py-1.5 rounded-xl text-sm font-semibold bg-white text-slate-900 shadow-sm transition cursor-pointer whitespace-nowrap';
+        } else {
+          btn.className = 'sport-tab px-3.5 py-1.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-slate-800 transition cursor-pointer whitespace-nowrap';
+        }
+      });
+      renderMatches();
+    }
+
+    // 切換賽事狀態 (all / live / upcoming / finished / pinned)
+    function setStatusFilter(status) {
+      currentStatus = status;
+      document.querySelectorAll('.status-btn').forEach(btn => {
+        const isSelected = btn.dataset.status === status;
+        if (isSelected) {
+          btn.className = 'status-btn flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-slate-900 text-white transition cursor-pointer';
+        } else {
+          btn.className = 'status-btn flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer';
+        }
+      });
+      renderMatches();
+    }
+
+    // 收藏 / 取消收藏賽事
+    function togglePin(event, matchId) {
+      event.stopPropagation();
+      const match = matchesData.find(m => m.id === matchId);
+      if (match) {
+        match.pinned = !match.pinned;
+        renderMatches();
+      }
+    }
+
+    // ==========================================
+    // 3. 渲染賽事卡片列表（含列表中嵌廣告位）
+    // ==========================================
+    function renderMatches() {
+      const container = document.getElementById('matchListContainer');
+      const keyword = document.getElementById('searchInput').value.trim().toLowerCase();
+
+      // 更新頂部數量徽章
+      document.getElementById('count-all').textContent = matchesData.length;
+      document.getElementById('count-football').textContent = matchesData.filter(m => m.sport === 'football').length;
+      document.getElementById('count-basketball').textContent = matchesData.filter(m => m.sport === 'basketball').length;
+      document.getElementById('pinnedCount').textContent = matchesData.filter(m => m.pinned).length;
+
+      // 過濾賽事
+      const filtered = matchesData.filter(m => {
+        const sportMatch = currentSport === 'all' || m.sport === currentSport;
+        const statusMatch =
+          currentStatus === 'all' ||
+          (currentStatus === 'pinned' ? m.pinned : m.status === currentStatus);
+        const searchMatch =
+          !keyword ||
+          m.home.name.toLowerCase().includes(keyword) ||
+          m.away.name.toLowerCase().includes(keyword) ||
+          m.league.toLowerCase().includes(keyword) ||
+          m.leagueShort.toLowerCase().includes(keyword) ||
+          m.broadcaster.toLowerCase().includes(keyword);
+
+        return sportMatch && statusMatch && searchMatch;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white rounded-2xl p-10 text-center border border-slate-200">
+            <p class="text-slate-800 font-bold text-base mb-1">找不到符合條件的賽事</p>
+            <p class="text-xs text-slate-500">請嘗試切換上方運動分類、狀態篩選或清除搜尋關鍵字。</p>
+          </div>
+        `;
+        return;
+      }
+
+      let html = '';
+      filtered.forEach((m, index) => {
+        // 狀態徽章
+        let statusHTML = '';
+        if (m.status === 'live') {
+          const timeLabel = m.sport === 'football' ? `${m.minute}'` : `${m.quarter} ${m.clock}`;
+          statusHTML = `
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-600 border border-rose-200">
+              <span class="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+              LIVE ${timeLabel}
+            </span>
+          `;
+        } else if (m.status === 'upcoming') {
+          statusHTML = `
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
+              🕒 ${m.kickoffHKT} HKT 開賽
+            </span>
+          `;
+        } else {
+          statusHTML = `
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-200/80 text-slate-600">
+              已完場 FT
+            </span>
+          `;
+        }
+
+        const sportEmoji = m.sport === 'football' ? '⚽' : '🏀';
+        const scoreHighlightClass = m.lastUpdated ? 'score-updated' : '';
+
+        html += `
+          <article onclick="openDetailModal('${m.id}')"
+            class="group bg-white hover:border-emerald-400 rounded-2xl p-4 shadow-2xs border ${m.status === 'live' ? 'border-slate-200' : 'border-slate-200/70'} transition cursor-pointer">
+            
+            <!-- 卡片頂部：聯賽 + 狀態 + 轉播平台 + 收藏星號 -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                  ${sportEmoji} ${m.leagueShort}
+                </span>
+                ${statusHTML}
+              </div>
+
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-100">
+                  📺 ${m.broadcaster}
+                </span>
+                <button type="button" onclick="togglePin(event, '${m.id}')" title="收藏關注賽事"
+                  class="p-1 rounded-lg hover:bg-slate-100 transition cursor-pointer ${m.pinned ? 'text-amber-400' : 'text-slate-300'}">
+                  <svg class="w-4 h-4 fill-current" viewBox="0 0 20 20">
+                    <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- 卡片主體：主隊 vs 客隊 與即時比分 -->
+            <div class="grid grid-cols-12 items-center gap-2">
+              <!-- 主隊 -->
+              <div class="col-span-5 flex items-center justify-end gap-2.5 text-right">
+                <span class="font-bold text-sm sm:text-base text-slate-900 truncate">${m.home.name}</span>
+                <span class="w-8 h-8 rounded-xl text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-2xs"
+                  style="background-color: ${m.home.color}">
+                  ${m.home.code}
+                </span>
+              </div>
+
+              <!-- 中央比分牌 -->
+              <div class="col-span-2 flex items-center justify-center">
+                <div class="px-2.5 py-1 rounded-xl bg-slate-900 text-white font-mono font-extrabold text-base sm:text-lg tracking-wider tabular-nums flex items-center gap-1.5 ${scoreHighlightClass}">
+                  <span>${m.home.score}</span>
+                  <span class="text-slate-500 text-xs">:</span>
+                  <span>${m.away.score}</span>
+                </div>
+              </div>
+
+              <!-- 客隊 -->
+              <div class="col-span-5 flex items-center justify-start gap-2.5 text-left">
+                <span class="w-8 h-8 rounded-xl text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-2xs"
+                  style="background-color: ${m.away.color}">
+                  ${m.away.code}
+                </span>
+                <span class="font-bold text-sm sm:text-base text-slate-900 truncate">${m.away.name}</span>
+              </div>
+            </div>
+
+            <!-- 卡片底部：AI 一句話速覽預告 -->
+            <div class="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+              <p class="text-slate-600 truncate">
+                <span class="font-bold text-emerald-600">✨ AI 速覽：</span>${m.aiSummary}
+              </p>
+              <span class="text-emerald-600 font-semibold shrink-0 group-hover:translate-x-0.5 transition">詳情 →</span>
+            </div>
+          </article>
+        `;
+
+        // 在第 3 張卡片後方自然插入一個「原生資訊流廣告位 (In-Feed Native Ad)」
+        if (index === 2) {
+          html += `
+            <div class="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div class="flex items-start gap-3">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0 mt-0.5">贊助內容 AD</span>
+                <div>
+                  <p class="text-xs sm:text-sm font-bold text-slate-800">【原生資訊流廣告位】不干擾看球體驗的原生推薦</p>
+                  <p class="text-xs text-slate-500 mt-0.5">插在賽事列表第 3 至第 4 場之間，點擊率通常高於傳統頁尾橫幅。</p>
+                </div>
+              </div>
+              <span class="text-xs font-semibold text-slate-700 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shrink-0">了解詳情</span>
+            </div>
+          `;
+        }
+      });
+
+      container.innerHTML = html;
+
+      // 清除高亮標記，避免下次重繪重複動畫
+      matchesData.forEach(m => { m.lastUpdated = false; });
+
+      // 若詳情視窗正開啟中，同步更新內部數據
+      if (activeModalMatchId) {
+        renderModalContent(activeModalMatchId);
+      }
+    }
+
+    // ==========================================
+    // 4. 賽事詳情與 AI 戰況速覽 Modal
+    // ==========================================
+    function openDetailModal(matchId) {
+      activeModalMatchId = matchId;
+      renderModalContent(matchId);
+      const modal = document.getElementById('detailModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeDetailModal() {
+      activeModalMatchId = null;
+      const modal = document.getElementById('detailModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function closeModalOnBackdrop(event) {
+      if (event.target.id === 'detailModal') {
+        closeDetailModal();
+      }
+    }
+
+    function renderModalContent(matchId) {
+      const m = matchesData.find(item => item.id === matchId);
+      if (!m) return;
+
+      document.getElementById('modalLeague').textContent = `${m.sport === 'football' ? '⚽' : '🏀'} ${m.league}`;
+      document.getElementById('modalStatusBadge').textContent =
+        m.status === 'live'
+          ? (m.sport === 'football' ? `進行中 ${m.minute}'` : `進行中 ${m.quarter} ${m.clock}`)
+          : (m.status === 'upcoming' ? `${m.kickoffHKT} HKT 開賽` : '已完場');
+
+      const statsHTML = m.stats.map(s => `
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs font-semibold text-slate-700">
+            <span>${s.home}</span>
+            <span class="text-slate-500 font-normal">${s.label}</span>
+            <span>${s.away}</span>
+          </div>
+          <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden flex">
+            <div class="bg-emerald-500 h-full transition-all duration-500" style="width: ${s.homePct}%"></div>
+            <div class="bg-slate-400 h-full transition-all duration-500" style="width: ${100 - s.homePct}%"></div>
+          </div>
+        </div>
+      `).join('');
+
+      const eventsHTML = m.events.map(ev => `
+        <li class="flex items-start gap-2.5 text-xs sm:text-sm">
+          <span class="font-mono font-bold text-slate-500 shrink-0 w-16">${ev.time}</span>
+          <span class="w-2 h-2 rounded-full mt-1.5 shrink-0 ${ev.team === 'home' ? 'bg-emerald-500' : 'bg-orange-500'}"></span>
+          <span class="text-slate-800">${ev.text}</span>
+        </li>
+      `).join('');
+
+      document.getElementById('modalBody').innerHTML = `
+        <!-- 對戰大比分板 -->
+        <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 flex items-center justify-between gap-2">
+          <div class="flex flex-col items-center text-center w-1/3">
+            <div class="w-12 h-12 rounded-2xl text-white font-extrabold text-sm flex items-center justify-center mb-1.5 shadow-sm" style="background-color: ${m.home.color}">
+              ${m.home.code}
+            </div>
+            <span class="font-bold text-sm text-slate-900">${m.home.name}</span>
+            <span class="text-[11px] text-slate-400">主隊</span>
+          </div>
+
+          <div class="text-center w-1/3">
+            <div class="font-mono font-extrabold text-3xl text-slate-900 tracking-tight">
+              ${m.home.score} : ${m.away.score}
+            </div>
+            <span class="inline-block mt-1 text-[11px] font-medium px-2 py-0.5 rounded bg-sky-100 text-sky-800">
+              📺 ${m.broadcaster}
+            </span>
+          </div>
+
+          <div class="flex flex-col items-center text-center w-1/3">
+            <div class="w-12 h-12 rounded-2xl text-white font-extrabold text-sm flex items-center justify-center mb-1.5 shadow-sm" style="background-color: ${m.away.color}">
+              ${m.away.code}
+            </div>
+            <span class="font-bold text-sm text-slate-900">${m.away.name}</span>
+            <span class="text-[11px] text-slate-400">客隊</span>
+          </div>
+        </div>
+
+        <!-- AI 戰況速覽框 -->
+        <div class="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4">
+          <div class="flex items-center gap-1.5 font-bold text-emerald-900 text-sm mb-1.5">
+            <span>🤖 AI 戰況分析與看點</span>
+          </div>
+          <p class="text-xs sm:text-sm text-emerald-950/90 leading-relaxed">${m.aiSummary}</p>
+        </div>
+
+        <!-- 關鍵數據對比條 -->
+        <div class="space-y-3">
+          <h4 class="font-bold text-slate-900 text-sm">關鍵數據對比</h4>
+          ${statsHTML}
+        </div>
+
+        <!-- 關鍵事件時間軸 -->
+        <div class="space-y-2.5">
+          <h4 class="font-bold text-slate-900 text-sm">賽況事件時間軸</h4>
+          <ul class="space-y-2 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70">
+            ${eventsHTML}
+          </ul>
+        </div>
+      `;
+    }
+
+    // ==========================================
+    // 5. 模擬即時賽況更新與 Toast 通知系統
+    // ==========================================
+    function triggerLiveUpdate(isManual = false) {
+      const liveMatches = matchesData.filter(m => m.status === 'live');
+      if (liveMatches.length === 0) return;
+
+      // 推進所有進行中比賽的時間
+      liveMatches.forEach(m => {
+        if (m.sport === 'football' && m.minute < 90) {
+          m.minute += 1;
+        } else if (m.sport === 'basketball') {
+          let [min, sec] = m.clock.split(':').map(Number);
+          sec -= 18;
+          if (sec < 0) {
+            sec += 60;
+            min = Math.max(0, min - 1);
+          }
+          m.clock = `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+        }
+      });
+
+      // 隨機挑選一場進行中的比賽產生進球或得分變動
+      const target = liveMatches[Math.floor(Math.random() * liveMatches.length)];
+      const isHomeScoring = Math.random() > 0.48;
+      const scoringTeam = isHomeScoring ? target.home : target.away;
+
+      if (target.sport === 'football') {
+        scoringTeam.score += 1;
+        target.lastUpdated = true;
+        const eventText = `${scoringTeam.name} 禁區起腳破門！(${target.home.score}-${target.away.score})`;
+        target.events.push({
+          time: `${target.minute}'`,
+          team: isHomeScoring ? 'home' : 'away',
+          text: eventText
+        });
+        showToast(`⚽ 進球通知｜${target.leagueShort}`, `${target.home.name} ${target.home.score} : ${target.away.score} ${target.away.name}（${scoringTeam.name} 破網）`);
+      } else {
+        const pts = Math.random() > 0.65 ? 3 : 2;
+        scoringTeam.score += pts;
+        target.lastUpdated = true;
+        const shotType = pts === 3 ? '外線三分命中' : '切入上籃得分';
+        target.events.push({
+          time: `${target.quarter} ${target.clock}`,
+          team: isHomeScoring ? 'home' : 'away',
+          text: `${scoringTeam.name} ${shotType} +${pts} 分`
+        });
+        showToast(`🏀 得分更新｜${target.leagueShort}`, `${scoringTeam.name} ${shotType}！目前 ${target.home.score} : ${target.away.score}`);
+      }
+
+      renderMatches();
+    }
+
+    function toggleSimulation() {
+      simulationEnabled = !simulationEnabled;
+      const btn = document.getElementById('toggleSimBtn');
+      const dot = document.getElementById('simDot');
+      const text = document.getElementById('simText');
+
+      if (simulationEnabled) {
+        btn.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-sm cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-white animate-ping';
+        text.textContent = '模擬更新：開';
+        startSimulationLoop();
+      } else {
+        btn.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-slate-700 hover:bg-slate-600 text-slate-200 transition shadow-sm cursor-pointer';
+        dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        text.textContent = '模擬更新：關';
+        clearInterval(simInterval);
+      }
+    }
+
+    function startSimulationLoop() {
+      clearInterval(simInterval);
+      simInterval = setInterval(() => {
+        if (simulationEnabled) {
+          triggerLiveUpdate(false);
+        }
+      }, 6500);
+    }
+
+    function manualRefresh() {
+      const icon = document.getElementById('refreshIcon');
+      icon.classList.add('rotate-180');
+      setTimeout(() => icon.classList.remove('rotate-180'), 500);
+      triggerLiveUpdate(true);
+    }
+
+    function showToast(title, message) {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      toast.className = 'pointer-events-auto bg-slate-900/95 text-white border border-emerald-500/40 rounded-2xl p-3.5 shadow-xl transform transition-all duration-300 translate-y-2 opacity-0';
+      toast.innerHTML = `
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <span class="text-xs font-bold text-emerald-400">${title}</span>
+          <span class="text-[10px] text-slate-400">剛剛</span>
+        </div>
+        <p class="text-xs text-slate-100 leading-snug">${message}</p>
+      `;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 4200);
+    }
+
+    // 訂閱表單互動
+    function handleSubscribe(event) {
+      event.preventDefault();
+      const emailInput = document.getElementById('subEmail');
+      const feedback = document.getElementById('subFeedback');
+      if (!emailInput.value) return;
+
+      feedback.textContent = `✅ 已將 ${emailInput.value} 加入明早 08:00 HKT 體壇早報名單！`;
+      feedback.classList.remove('hidden');
+      emailInput.value = '';
+    }
+
+    // ==========================================
+    // 6. 初始化啟動
+    // ==========================================
+    window.onload = function () {
+      updateHKTClock();
+      setInterval(updateHKTClock, 1000);
+      renderMatches();
+      startSimulationLoop();
+    };
+  </script>
+</body>
+</html>
